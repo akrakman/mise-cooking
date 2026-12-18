@@ -15,8 +15,11 @@ import { execSync } from 'node:child_process';
 const ROOT = process.cwd();
 const API_KEY = process.env.GEMINI_API_KEY;
 let ACTIVE_MODEL = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
+let USE_THINKING_CONFIG = true;
+const THINKING_LEVEL = process.env.GEMINI_THINKING_LEVEL || 'LOW';
 const USER_PROMPT = (process.env.PROMPT || '').trim();
-const MAX_TURNS = 24;
+const MAX_TURNS = 20;
+const REQUEST_TIMEOUT_MS = 90000;
 
 if (!API_KEY) {
   console.error('Missing GEMINI_API_KEY environment variable.');
@@ -292,34 +295,66 @@ Rules:
 6. After editing, ALWAYS call \`run_build\` and confirm it succeeds with \`ok: true\`. If it fails, read the error, fix it, and re-run \`run_build\`.
 7. When finished and the build passes, respond with a concise plain-text summary (first line: short <=65-char commit subject describing the change, no markdown prefix).`;
 
-async function callGemini(contents, allowModelFallback = true) {
+async function callGemini(contents, allowModelFallback = true, attempt = 1) {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     ACTIVE_MODEL
   )}:generateContent?key=${encodeURIComponent(API_KEY)}`;
 
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
-      contents,
-      tools: [{ functionDeclarations: TOOL_DECLARATIONS }],
-      generationConfig: {
-        temperature: 0.2,
-      },
-    }),
-  });
+  const generationConfig = { temperature: 0.2 };
+  if (USE_THINKING_CONFIG && /^gemini-3/i.test(ACTIVE_MODEL)) {
+    generationConfig.thinkingConfig = { thinkingLevel: THINKING_LEVEL };
+  }
 
-  const data = await res.json();
+  let res;
+  try {
+    res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
+        contents,
+        tools: [{ functionDeclarations: TOOL_DECLARATIONS }],
+        generationConfig,
+      }),
+    });
+  } catch (err) {
+    if (attempt < 3) {
+      const waitMs = attempt * 3000;
+      console.log(
+        `[ai-self-code] Request timed out / network error (${err.message}); retrying in ${waitMs / 1000}s (attempt ${attempt + 1}/3)...`
+      );
+      await new Promise((r) => setTimeout(r, waitMs));
+      return callGemini(contents, allowModelFallback, attempt + 1);
+    }
+    throw err;
+  }
+
+  const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    const msg = data?.error?.message || '';
+    // Retry transient rate limits or 5xx server errors
+    if ((res.status === 429 || res.status >= 500) && attempt < 3) {
+      const waitMs = attempt * 4000;
+      console.log(
+        `[ai-self-code] Gemini API ${res.status}; retrying in ${waitMs / 1000}s (attempt ${attempt + 1}/3)...`
+      );
+      await new Promise((r) => setTimeout(r, waitMs));
+      return callGemini(contents, allowModelFallback, attempt + 1);
+    }
+    // If thinkingConfig is rejected by a model variant, disable it and retry once
+    if (res.status === 400 && USE_THINKING_CONFIG && /thinking/i.test(msg)) {
+      console.log('[ai-self-code] Disabling thinkingConfig for this model and retrying...');
+      USE_THINKING_CONFIG = false;
+      return callGemini(contents, allowModelFallback, attempt);
+    }
     // If Google deprecates the configured model and recommends a replacement in the 404 message, switch automatically
     if (res.status === 404 && allowModelFallback) {
-      const msg = data?.error?.message || '';
       const suggested = msg.match(/use\s+models\/([a-zA-Z0-9._-]+)/i)?.[1];
       if (suggested && suggested !== ACTIVE_MODEL) {
         console.log(`[ai-self-code] Model ${ACTIVE_MODEL} unavailable; switching to recommended model ${suggested}`);
         ACTIVE_MODEL = suggested;
-        return callGemini(contents, false);
+        return callGemini(contents, false, 1);
       }
     }
     throw new Error(`Gemini API ${res.status}: ${JSON.stringify(data).slice(0, 800)}`);
@@ -327,17 +362,38 @@ async function callGemini(contents, allowModelFallback = true) {
   return data;
 }
 
+function preloadCoreContext() {
+  const corePaths = [
+    'package.json',
+    'index.html',
+    'src/index.css',
+    'src/App.jsx',
+    'src/components/Navbar.jsx',
+  ];
+  const chunks = [];
+  for (const p of corePaths) {
+    try {
+      const f = readFile(p, 1, 250);
+      chunks.push(`=== ${p} (${f.totalLines} lines) ===\n${f.content}`);
+    } catch {
+      // Ignore if missing
+    }
+  }
+  return chunks.join('\n\n');
+}
+
 async function main() {
-  console.log(`[ai-self-code] Model: ${ACTIVE_MODEL}`);
+  console.log(`[ai-self-code] Model: ${ACTIVE_MODEL} (thinkingLevel=${THINKING_LEVEL})`);
   console.log(`[ai-self-code] Request: ${USER_PROMPT}`);
 
   const initialFiles = listFiles();
+  const coreContext = preloadCoreContext();
   const contents = [
     {
       role: 'user',
       parts: [
         {
-          text: `Repository files:\n${initialFiles.join('\n')}\n\nUser request:\n${USER_PROMPT}\n\nPlease implement this change cleanly and verify with run_build.`,
+          text: `Repository files:\n${initialFiles.join('\n')}\n\nKey project files (preloaded to save turns):\n\n${coreContext}\n\nUser request:\n${USER_PROMPT}\n\nPlease implement this change cleanly, batch tool calls when helpful, and verify with run_build.`,
         },
       ],
     },
