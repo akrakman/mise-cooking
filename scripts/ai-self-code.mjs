@@ -18,8 +18,13 @@ let ACTIVE_MODEL = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
 let USE_THINKING_CONFIG = true;
 const THINKING_LEVEL = process.env.GEMINI_THINKING_LEVEL || 'LOW';
 const USER_PROMPT = (process.env.PROMPT || '').trim();
-const MAX_TURNS = 20;
+const MAX_TURNS = 12;
 const REQUEST_TIMEOUT_MS = 90000;
+const START_TIME = Date.now();
+
+function elapsedTag() {
+  return `+${Math.round((Date.now() - START_TIME) / 1000)}s`;
+}
 
 if (!API_KEY) {
   console.error('Missing GEMINI_API_KEY environment variable.');
@@ -284,16 +289,17 @@ function dispatchTool(name, args = {}) {
 
 const SYSTEM_INSTRUCTION = `You are the built-in self-coding engineer for **Mise** (a React 19 + Vite + Tailwind CSS v4 meal prep, recipe catalogue, and grocery planner PWA).
 
-Your job is to implement the user's requested change cleanly, completely, and tastefully.
+Your job is to implement the user's requested change cleanly, completely, and FAST (ideally in 2–4 turns total).
 
 Rules:
-1. First inspect the relevant files using \`list_files\` and \`read_file\` before making edits.
-2. Match Mise's existing visual aesthetic: warm cream background (#FAF7F2), deep forest green (#264638 / #2F6B4F), terracotta accent (#C85A32), soft warm borders (#E7E0D6), clean Tailwind utility classes, mobile-first layout, and lucide-react icons.
-3. Only use packages already listed in \`package.json\` (React 19, lucide-react, recharts, clsx, canvas-confetti, Tailwind CSS). Do NOT import packages that are not installed.
-4. NEVER remove or break the AI Studio button (\`onOpenAiCoder\`) or \`AiCoderModal\` in \`src/App.jsx\` or \`src/components/Navbar.jsx\`.
-5. Keep any user data persisted in \`localStorage\` cleanly backwards-compatible so existing users don't lose saved plans or recipes.
-6. After editing, ALWAYS call \`run_build\` and confirm it succeeds with \`ok: true\`. If it fails, read the error, fix it, and re-run \`run_build\`.
-7. When finished and the build passes, respond with a concise plain-text summary (first line: short <=65-char commit subject describing the change, no markdown prefix).`;
+1. BE DECISIVE AND FAST: Key project files are ALREADY preloaded in the first message. Do NOT re-read preloaded files. Only read other files if you genuinely need to edit them, and read full files (e.g. lines 1–400) in parallel in a single turn rather than tiny 40-line slices across many turns.
+2. BATCH YOUR EDITS: Prefer minimal, surgical changes. Call multiple \`edit_file\` / \`write_file\` tools in the SAME turn whenever editing multiple files. For global styling changes like dark mode, use clean CSS rules in \`src/index.css\` (e.g. \`html.dark ...\`) plus minimal state/toggle UI in \`App.jsx\` / \`Navbar.jsx\` rather than rewriting every component.
+3. Match Mise's existing visual aesthetic: warm cream background (#FAF7F2), deep forest green (#264638 / #2F6B4F), terracotta accent (#C85A32), soft warm borders (#E7E0D6), clean Tailwind utility classes, mobile-first layout, and lucide-react icons.
+4. Only use packages already listed in \`package.json\` (React 19, lucide-react, recharts, clsx, canvas-confetti, Tailwind CSS). Do NOT import packages that are not installed.
+5. NEVER remove or break the AI Studio button (\`onOpenAiCoder\`) or \`AiCoderModal\` in \`src/App.jsx\` or \`src/components/Navbar.jsx\`.
+6. Keep any user data persisted in \`localStorage\` cleanly backwards-compatible so existing users don't lose saved plans or recipes.
+7. Only call \`run_build\` AFTER you have made your code edits. Confirm it succeeds with \`ok: true\`. If it fails, fix the error and re-run \`run_build\`.
+8. When finished and the build passes, respond with a concise plain-text summary (first line: short <=65-char commit subject describing the change, no markdown prefix).`;
 
 async function callGemini(contents, allowModelFallback = true, attempt = 1) {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
@@ -369,6 +375,7 @@ function preloadCoreContext() {
     'src/index.css',
     'src/App.jsx',
     'src/components/Navbar.jsx',
+    'src/components/MobileBottomNav.jsx',
   ];
   const chunks = [];
   for (const p of corePaths) {
@@ -393,7 +400,7 @@ async function main() {
       role: 'user',
       parts: [
         {
-          text: `Repository files:\n${initialFiles.join('\n')}\n\nKey project files (preloaded to save turns):\n\n${coreContext}\n\nUser request:\n${USER_PROMPT}\n\nPlease implement this change cleanly, batch tool calls when helpful, and verify with run_build.`,
+          text: `Repository files:\n${initialFiles.join('\n')}\n\nPreloaded core files (DO NOT re-read these — you already have their exact contents):\n\n${coreContext}\n\nUser request:\n${USER_PROMPT}\n\nImplement this cleanly in as few turns as possible (ideally edit in Turn 1 or Turn 2, then run_build).`,
         },
       ],
     },
@@ -402,9 +409,10 @@ async function main() {
   let finalText = '';
   let buildVerified = false;
   let buildRetries = 0;
+  let hasEditedAnyFile = false;
 
   for (let turn = 1; turn <= MAX_TURNS; turn++) {
-    console.log(`[ai-self-code] Turn ${turn}/${MAX_TURNS}...`);
+    console.log(`[ai-self-code] [${elapsedTag()}] Turn ${turn}/${MAX_TURNS}...`);
     const data = await callGemini(contents);
     const candidate = data?.candidates?.[0];
     const parts = candidate?.content?.parts || [];
@@ -418,7 +426,7 @@ async function main() {
     const functionCalls = parts.filter((p) => p.functionCall);
     const textParts = parts.filter((p) => p.text).map((p) => p.text).join('\n').trim();
     if (textParts) {
-      console.log(`[ai-self-code] Assistant: ${textParts.slice(0, 300)}`);
+      console.log(`[ai-self-code] [${elapsedTag()}] Assistant: ${textParts.slice(0, 300)}`);
       finalText = textParts;
     }
 
@@ -434,7 +442,7 @@ async function main() {
         if (buildRetries > 3) {
           throw new Error(`Build still failing after retries:\n${check.output}`);
         }
-        console.log(`[ai-self-code] Final build failed (retry ${buildRetries}/3), feeding error back...`);
+        console.log(`[ai-self-code] [${elapsedTag()}] Final build failed (retry ${buildRetries}/3), feeding error back...`);
         contents.push({
           role: 'user',
           parts: [
@@ -451,25 +459,32 @@ async function main() {
     const responseParts = [];
     for (const part of functionCalls) {
       const { name, args } = part.functionCall;
-      console.log(`[ai-self-code] Tool: ${name}(${JSON.stringify(args || {}).slice(0, 140)})`);
+      console.log(`[ai-self-code] [${elapsedTag()}] Tool: ${name}(${JSON.stringify(args || {}).slice(0, 140)})`);
       try {
         const result = dispatchTool(name, args);
         if (name === 'write_file' || name === 'edit_file' || name === 'delete_file') {
           buildVerified = false;
+          hasEditedAnyFile = true;
         }
         if (name === 'run_build') {
           buildVerified = Boolean(result.ok);
-          console.log(`[ai-self-code] Build ok=${result.ok}`);
+          console.log(`[ai-self-code] [${elapsedTag()}] Build ok=${result.ok}`);
         }
         responseParts.push({
           functionResponse: { name, response: { result } },
         });
       } catch (err) {
-        console.log(`[ai-self-code] Tool error (${name}): ${err.message}`);
+        console.log(`[ai-self-code] [${elapsedTag()}] Tool error (${name}): ${err.message}`);
         responseParts.push({
           functionResponse: { name, response: { error: err.message } },
         });
       }
+    }
+
+    // Nudge the model if it has spent 3+ turns only reading without making any edits yet
+    if (!hasEditedAnyFile && turn >= 3 && responseParts.length > 0) {
+      const lastResp = responseParts[responseParts.length - 1].functionResponse.response;
+      lastResp._reminder = `You are on turn ${turn}/${MAX_TURNS} and have not edited any files yet. Stop browsing and make your edits now using edit_file / write_file in this next turn, then call run_build.`;
     }
 
     contents.push({ role: 'user', parts: responseParts });
