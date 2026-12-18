@@ -1,0 +1,12 @@
+name = "mise-cooking"
+main = "worker/index.js"
+compatibility_date = "2024-09-23"
+
+[vars]
+GITHUB_REPO = "akrakman/mise-cooking"
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]

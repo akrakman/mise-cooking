@@ -1,0 +1,434 @@
+#!/usr/bin/env node
+/**
+ * Mise Self-Coding Agent (Gemini Function-Calling Loop)
+ *
+ * Reads the user's change request from process.env.PROMPT, inspects and edits
+ * the React/Vite app using Gemini tool calls, verifies `npm run build` passes
+ * (with automatic self-healing retries on build errors), and writes a short
+ * commit message to `.ai-commit-msg.txt`.
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { execSync } from 'node:child_process';
+
+const ROOT = process.cwd();
+const API_KEY = process.env.GEMINI_API_KEY;
+const MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-pro';
+const USER_PROMPT = (process.env.PROMPT || '').trim();
+const MAX_TURNS = 24;
+
+if (!API_KEY) {
+  console.error('Missing GEMINI_API_KEY environment variable.');
+  process.exit(1);
+}
+
+if (!USER_PROMPT) {
+  console.error('Missing PROMPT environment variable.');
+  process.exit(1);
+}
+
+// Paths that are strictly off-limits for writes/deletes so the AI can never
+// break the self-coding pipeline, auth, workflows, or package dependencies.
+const PROTECTED_WRITE_PREFIXES = [
+  '.git/',
+  '.github/',
+  'worker/',
+  'scripts/',
+  'node_modules/',
+  'dist/',
+  'android/',
+  '.wrangler/',
+];
+
+const PROTECTED_WRITE_EXACT = new Set([
+  'wrangler.toml',
+  'package.json',
+  'package-lock.json',
+  'vite.config.js',
+  '.gitignore',
+  'src/components/AiCoderModal.jsx',
+]);
+
+const HIDDEN_READ_PREFIXES = [
+  '.git/',
+  '.github/',
+  'node_modules/',
+  'dist/',
+  'android/',
+  '.wrangler/',
+];
+
+function normalizeRel(relPath) {
+  if (typeof relPath !== 'string' || !relPath.trim()) {
+    throw new Error('Path must be a non-empty string.');
+  }
+  const resolved = path.resolve(ROOT, relPath);
+  if (!resolved.startsWith(ROOT + path.sep) && resolved !== ROOT) {
+    throw new Error(`Path escapes repository root: ${relPath}`);
+  }
+  const rel = path.relative(ROOT, resolved).replace(/\\/g, '/');
+  if (rel.startsWith('.env') || rel.includes('/.env')) {
+    throw new Error('Access to .env files is forbidden.');
+  }
+  return { abs: resolved, rel };
+}
+
+function assertWritable(rel) {
+  if (PROTECTED_WRITE_EXACT.has(rel)) {
+    throw new Error(`Protected file cannot be modified: ${rel}`);
+  }
+  for (const prefix of PROTECTED_WRITE_PREFIXES) {
+    if (rel === prefix.slice(0, -1) || rel.startsWith(prefix)) {
+      throw new Error(`Protected directory cannot be modified: ${rel}`);
+    }
+  }
+}
+
+function assertReadable(rel) {
+  for (const prefix of HIDDEN_READ_PREFIXES) {
+    if (rel === prefix.slice(0, -1) || rel.startsWith(prefix)) {
+      throw new Error(`Directory is not readable: ${rel}`);
+    }
+  }
+}
+
+function listFiles(dirRel = '') {
+  const startAbs = dirRel ? normalizeRel(dirRel).abs : ROOT;
+  const results = [];
+
+  function walk(absDir) {
+    const entries = fs.readdirSync(absDir, { withFileTypes: true });
+    for (const entry of entries) {
+      const full = path.join(absDir, entry.name);
+      const rel = path.relative(ROOT, full).replace(/\\/g, '/');
+      if (HIDDEN_READ_PREFIXES.some((p) => rel === p.slice(0, -1) || rel.startsWith(p))) {
+        continue;
+      }
+      if (entry.name.startsWith('.env')) continue;
+      if (entry.isDirectory()) {
+        walk(full);
+      } else {
+        results.push(rel);
+      }
+    }
+  }
+
+  walk(startAbs);
+  results.sort();
+  return results;
+}
+
+function readFile(relPath, startLine = 1, endLine = 400) {
+  const { abs, rel } = normalizeRel(relPath);
+  assertReadable(rel);
+  if (!fs.existsSync(abs)) {
+    throw new Error(`File not found: ${rel}`);
+  }
+  const text = fs.readFileSync(abs, 'utf8');
+  const lines = text.split('\n');
+  const s = Math.max(1, Number(startLine) || 1);
+  const e = Math.min(lines.length, Number(endLine) || lines.length);
+  const slice = lines.slice(s - 1, e).map((l, idx) => `${s + idx}: ${l}`).join('\n');
+  return {
+    path: rel,
+    totalLines: lines.length,
+    shown: `${s}-${e}`,
+    content: slice,
+  };
+}
+
+function writeFile(relPath, content) {
+  const { abs, rel } = normalizeRel(relPath);
+  assertWritable(rel);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  fs.writeFileSync(abs, String(content), 'utf8');
+  return { ok: true, path: rel, bytes: Buffer.byteLength(String(content), 'utf8') };
+}
+
+function editFile(relPath, target, replacement) {
+  const { abs, rel } = normalizeRel(relPath);
+  assertWritable(rel);
+  if (!fs.existsSync(abs)) {
+    throw new Error(`File not found: ${rel}`);
+  }
+  const text = fs.readFileSync(abs, 'utf8');
+  if (!text.includes(target)) {
+    throw new Error(`Target snippet not found in ${rel}. Re-read the file and provide an exact match.`);
+  }
+  const occurrences = text.split(target).length - 1;
+  if (occurrences > 1) {
+    throw new Error(`Target snippet matched ${occurrences} times in ${rel}. Provide more surrounding context so it matches once.`);
+  }
+  const next = text.replace(target, replacement);
+  fs.writeFileSync(abs, next, 'utf8');
+  return { ok: true, path: rel };
+}
+
+function deleteFile(relPath) {
+  const { abs, rel } = normalizeRel(relPath);
+  assertWritable(rel);
+  if (!fs.existsSync(abs)) {
+    throw new Error(`File not found: ${rel}`);
+  }
+  fs.unlinkSync(abs);
+  return { ok: true, deleted: rel };
+}
+
+function runBuild() {
+  try {
+    const out = execSync('npm run build', {
+      cwd: ROOT,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 120000,
+    });
+    return { ok: true, output: out.slice(-2500) };
+  } catch (err) {
+    const combined = `${err.stdout || ''}\n${err.stderr || ''}`.trim();
+    return { ok: false, output: combined.slice(-3500) };
+  }
+}
+
+const TOOL_DECLARATIONS = [
+  {
+    name: 'list_files',
+    description: 'List project files in the repository (optionally inside a subdirectory like "src").',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        dir: { type: 'STRING', description: 'Optional relative subdirectory, e.g. "src"' },
+      },
+    },
+  },
+  {
+    name: 'read_file',
+    description: 'Read lines from a file in the repository with line numbers.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        path: { type: 'STRING', description: 'Relative file path, e.g. "src/App.jsx"' },
+        start_line: { type: 'INTEGER', description: '1-based start line (default 1)' },
+        end_line: { type: 'INTEGER', description: '1-based end line (default 400)' },
+      },
+      required: ['path'],
+    },
+  },
+  {
+    name: 'edit_file',
+    description: 'Replace an exact unique snippet in an existing file. Preferred for targeted edits.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        path: { type: 'STRING', description: 'Relative file path' },
+        target: { type: 'STRING', description: 'Exact existing text to replace (must match uniquely)' },
+        replacement: { type: 'STRING', description: 'Replacement text' },
+      },
+      required: ['path', 'target', 'replacement'],
+    },
+  },
+  {
+    name: 'write_file',
+    description: 'Create a new file or completely overwrite an existing editable file.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        path: { type: 'STRING', description: 'Relative file path' },
+        content: { type: 'STRING', description: 'Complete file content' },
+      },
+      required: ['path', 'content'],
+    },
+  },
+  {
+    name: 'delete_file',
+    description: 'Delete an unused file you created or no longer need.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        path: { type: 'STRING', description: 'Relative file path' },
+      },
+      required: ['path'],
+    },
+  },
+  {
+    name: 'run_build',
+    description: 'Run `npm run build` (Vite production build) to verify there are no syntax, import, or bundler errors.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {},
+    },
+  },
+];
+
+function dispatchTool(name, args = {}) {
+  switch (name) {
+    case 'list_files':
+      return { files: listFiles(args.dir || '') };
+    case 'read_file':
+      return readFile(args.path, args.start_line, args.end_line);
+    case 'edit_file':
+      return editFile(args.path, args.target, args.replacement);
+    case 'write_file':
+      return writeFile(args.path, args.content);
+    case 'delete_file':
+      return deleteFile(args.path);
+    case 'run_build':
+      return runBuild();
+    default:
+      throw new Error(`Unknown tool: ${name}`);
+  }
+}
+
+const SYSTEM_INSTRUCTION = `You are the built-in self-coding engineer for **Mise** (a React 19 + Vite + Tailwind CSS v4 meal prep, recipe catalogue, and grocery planner PWA).
+
+Your job is to implement the user's requested change cleanly, completely, and tastefully.
+
+Rules:
+1. First inspect the relevant files using \`list_files\` and \`read_file\` before making edits.
+2. Match Mise's existing visual aesthetic: warm cream background (#FAF7F2), deep forest green (#264638 / #2F6B4F), terracotta accent (#C85A32), soft warm borders (#E7E0D6), clean Tailwind utility classes, mobile-first layout, and lucide-react icons.
+3. Only use packages already listed in \`package.json\` (React 19, lucide-react, recharts, clsx, canvas-confetti, Tailwind CSS). Do NOT import packages that are not installed.
+4. NEVER remove or break the AI Studio button (\`onOpenAiCoder\`) or \`AiCoderModal\` in \`src/App.jsx\` or \`src/components/Navbar.jsx\`.
+5. Keep any user data persisted in \`localStorage\` cleanly backwards-compatible so existing users don't lose saved plans or recipes.
+6. After editing, ALWAYS call \`run_build\` and confirm it succeeds with \`ok: true\`. If it fails, read the error, fix it, and re-run \`run_build\`.
+7. When finished and the build passes, respond with a concise plain-text summary (first line: short <=65-char commit subject describing the change, no markdown prefix).`;
+
+async function callGemini(contents) {
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    MODEL
+  )}:generateContent?key=${encodeURIComponent(API_KEY)}`;
+
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
+      contents,
+      tools: [{ functionDeclarations: TOOL_DECLARATIONS }],
+      generationConfig: {
+        temperature: 0.2,
+      },
+    }),
+  });
+
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(`Gemini API ${res.status}: ${JSON.stringify(data).slice(0, 800)}`);
+  }
+  return data;
+}
+
+async function main() {
+  console.log(`[ai-self-code] Model: ${MODEL}`);
+  console.log(`[ai-self-code] Request: ${USER_PROMPT}`);
+
+  const initialFiles = listFiles();
+  const contents = [
+    {
+      role: 'user',
+      parts: [
+        {
+          text: `Repository files:\n${initialFiles.join('\n')}\n\nUser request:\n${USER_PROMPT}\n\nPlease implement this change cleanly and verify with run_build.`,
+        },
+      ],
+    },
+  ];
+
+  let finalText = '';
+  let buildVerified = false;
+  let buildRetries = 0;
+
+  for (let turn = 1; turn <= MAX_TURNS; turn++) {
+    console.log(`[ai-self-code] Turn ${turn}/${MAX_TURNS}...`);
+    const data = await callGemini(contents);
+    const candidate = data?.candidates?.[0];
+    const parts = candidate?.content?.parts || [];
+
+    if (parts.length === 0) {
+      throw new Error(`Empty response from Gemini: ${JSON.stringify(data).slice(0, 500)}`);
+    }
+
+    contents.push({ role: 'model', parts });
+
+    const functionCalls = parts.filter((p) => p.functionCall);
+    const textParts = parts.filter((p) => p.text).map((p) => p.text).join('\n').trim();
+    if (textParts) {
+      console.log(`[ai-self-code] Assistant: ${textParts.slice(0, 300)}`);
+      finalText = textParts;
+    }
+
+    if (functionCalls.length === 0) {
+      // Model thinks it is done — enforce a final build verification
+      if (!buildVerified) {
+        const check = runBuild();
+        if (check.ok) {
+          buildVerified = true;
+          break;
+        }
+        buildRetries++;
+        if (buildRetries > 3) {
+          throw new Error(`Build still failing after retries:\n${check.output}`);
+        }
+        console.log(`[ai-self-code] Final build failed (retry ${buildRetries}/3), feeding error back...`);
+        contents.push({
+          role: 'user',
+          parts: [
+            {
+              text: `\`npm run build\` failed with:\n\n${check.output}\n\nPlease fix these errors and run \`run_build\` again.`,
+            },
+          ],
+        });
+        continue;
+      }
+      break;
+    }
+
+    const responseParts = [];
+    for (const part of functionCalls) {
+      const { name, args } = part.functionCall;
+      console.log(`[ai-self-code] Tool: ${name}(${JSON.stringify(args || {}).slice(0, 140)})`);
+      try {
+        const result = dispatchTool(name, args);
+        if (name === 'write_file' || name === 'edit_file' || name === 'delete_file') {
+          buildVerified = false;
+        }
+        if (name === 'run_build') {
+          buildVerified = Boolean(result.ok);
+          console.log(`[ai-self-code] Build ok=${result.ok}`);
+        }
+        responseParts.push({
+          functionResponse: { name, response: { result } },
+        });
+      } catch (err) {
+        console.log(`[ai-self-code] Tool error (${name}): ${err.message}`);
+        responseParts.push({
+          functionResponse: { name, response: { error: err.message } },
+        });
+      }
+    }
+
+    contents.push({ role: 'user', parts: responseParts });
+  }
+
+  // Final hard build check
+  const finalBuild = runBuild();
+  if (!finalBuild.ok) {
+    console.error('[ai-self-code] Final build failed:\n' + finalBuild.output);
+    process.exit(1);
+  }
+
+  // Derive clean commit subject
+  const firstLine = (finalText.split('\n').find((l) => l.trim().length > 0) || USER_PROMPT)
+    .replace(/^[-*#`>\s]+/, '')
+    .replace(/[`*]/g, '')
+    .trim()
+    .slice(0, 72);
+
+  const commitMsg = `[ai-coder] ${firstLine || 'Apply requested app update'}`;
+  fs.writeFileSync(path.join(ROOT, '.ai-commit-msg.txt'), commitMsg + '\n', 'utf8');
+  console.log(`[ai-self-code] Done! Commit message: ${commitMsg}`);
+}
+
+main().catch((err) => {
+  console.error('[ai-self-code] Fatal error:', err);
+  process.exit(1);
+});
