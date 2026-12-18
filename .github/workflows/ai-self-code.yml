@@ -36,7 +36,7 @@ jobs:
       - name: Run Gemini self-coding agent
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-pro' }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.8-flash' }}
           PROMPT: ${{ inputs.prompt }}
         run: node scripts/ai-self-code.mjs
 

@@ -14,7 +14,7 @@ import { execSync } from 'node:child_process';
 
 const ROOT = process.cwd();
 const API_KEY = process.env.GEMINI_API_KEY;
-const MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-pro';
+let ACTIVE_MODEL = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
 const USER_PROMPT = (process.env.PROMPT || '').trim();
 const MAX_TURNS = 24;
 
@@ -292,9 +292,9 @@ Rules:
 6. After editing, ALWAYS call \`run_build\` and confirm it succeeds with \`ok: true\`. If it fails, read the error, fix it, and re-run \`run_build\`.
 7. When finished and the build passes, respond with a concise plain-text summary (first line: short <=65-char commit subject describing the change, no markdown prefix).`;
 
-async function callGemini(contents) {
+async function callGemini(contents, allowModelFallback = true) {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    MODEL
+    ACTIVE_MODEL
   )}:generateContent?key=${encodeURIComponent(API_KEY)}`;
 
   const res = await fetch(endpoint, {
@@ -312,13 +312,23 @@ async function callGemini(contents) {
 
   const data = await res.json();
   if (!res.ok) {
+    // If Google deprecates the configured model and recommends a replacement in the 404 message, switch automatically
+    if (res.status === 404 && allowModelFallback) {
+      const msg = data?.error?.message || '';
+      const suggested = msg.match(/use\s+models\/([a-zA-Z0-9._-]+)/i)?.[1];
+      if (suggested && suggested !== ACTIVE_MODEL) {
+        console.log(`[ai-self-code] Model ${ACTIVE_MODEL} unavailable; switching to recommended model ${suggested}`);
+        ACTIVE_MODEL = suggested;
+        return callGemini(contents, false);
+      }
+    }
     throw new Error(`Gemini API ${res.status}: ${JSON.stringify(data).slice(0, 800)}`);
   }
   return data;
 }
 
 async function main() {
-  console.log(`[ai-self-code] Model: ${MODEL}`);
+  console.log(`[ai-self-code] Model: ${ACTIVE_MODEL}`);
   console.log(`[ai-self-code] Request: ${USER_PROMPT}`);
 
   const initialFiles = listFiles();
