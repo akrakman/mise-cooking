@@ -4,9 +4,11 @@ import {
   Calculator,
   ChefHat,
   Globe,
+  Moon,
   ShoppingBasket,
   SlidersHorizontal,
   Sparkles,
+  Sun,
   Wand2,
 } from 'lucide-react';
 import { useCooking } from '../context/CookingContext';
@@ -19,7 +21,7 @@ const TABS = [
   { id: 'goals', label: 'Goals & Pantry', icon: SlidersHorizontal },
 ];
 
-export default function Navbar({ activeTab, setActiveTab, onOpenAdd, onOpenAiCoder }) {
+export default function Navbar({ activeTab, setActiveTab, onOpenAdd, onOpenAiCoder, isDark, toggleDark }) {
   const { groceryData, planNutrition, state } = useCooking();
   const remaining = groceryData.stats.remainingCount;
 
@@ -73,6 +75,14 @@ export default function Navbar({ activeTab, setActiveTab, onOpenAdd, onOpenAiCod
 
         {/* Right Quick Status + New Recipe */}
         <div className="flex items-center gap-2.5">
+          <button
+            onClick={toggleDark}
+            title={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
+            className="flex items-center justify-center w-9 h-9 rounded-xl bg-white hover:bg-[#F2ECE2] text-[#6A5F55] border border-[#E7E0D6] shadow-2xs transition-colors cursor-pointer"
+          >
+            {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          </button>
+
           <button
             onClick={() => setActiveTab('goals')}
             title="Daily Protein & Fiber vs Target"

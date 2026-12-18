@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { CheckCircle2 } from 'lucide-react';
 import { CookingProvider, useCooking } from './context/CookingContext';
 import Navbar from './components/Navbar';
@@ -18,6 +18,23 @@ function MiseShell() {
   const [selectedRecipeState, setSelectedRecipeState] = useState(null);
   const [addModalTab, setAddModalTab] = useState(null); // null | 'search' | 'import'
   const [showAiCoder, setShowAiCoder] = useState(false);
+  const [isDark, setIsDark] = useState(() => {
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('mise-theme') === 'dark' || 
+        (!localStorage.getItem('mise-theme') && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    }
+    return false;
+  });
+
+  useEffect(() => {
+    if (isDark) {
+      document.documentElement.classList.add('dark');
+      localStorage.setItem('mise-theme', 'dark');
+    } else {
+      document.documentElement.classList.remove('dark');
+      localStorage.setItem('mise-theme', 'light');
+    }
+  }, [isDark]);
 
   const openRecipe = (recipe, servings) => {
     setSelectedRecipeState({ recipe, servings });
@@ -30,6 +47,8 @@ function MiseShell() {
         setActiveTab={setActiveTab}
         onOpenAdd={(tab = 'search') => setAddModalTab(tab)}
         onOpenAiCoder={() => setShowAiCoder(true)}
+        isDark={isDark}
+        toggleDark={() => setIsDark(!isDark)}
       />
 
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 pt-6 pb-28 md:pb-14">

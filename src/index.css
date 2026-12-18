@@ -22,6 +22,99 @@
   }
 }
 
+/* Dark Mode Theme */
+html.dark {
+  color-scheme: dark;
+}
+
+html.dark body {
+  background-color: #141210;
+  color: #EDE8E1;
+}
+
+html.dark * {
+  border-color: #2E2924;
+}
+
+html.dark .bg-\[\#FAF7F2\] {
+  background-color: #141210;
+}
+
+html.dark .bg-\[\#FAF7F2\]\/90 {
+  background-color: rgba(20, 18, 16, 0.9);
+}
+
+html.dark .text-\[\#1F1A17\] {
+  color: #EDE8E1;
+}
+
+html.dark .text-\[\#544B43\],
+html.dark .text-\[\#6A5F55\],
+html.dark .text-\[\#7A6F64\] {
+  color: #A89E94;
+}
+
+html.dark .text-\[\#8C7F72\],
+html.dark .text-\[\#9E9082\] {
+  color: #8E8377;
+}
+
+html.dark .bg-white {
+  background-color: #1E1A17;
+}
+
+html.dark .bg-white\/95 {
+  background-color: rgba(30, 26, 23, 0.95);
+}
+
+html.dark .bg-white\/90 {
+  background-color: rgba(30, 26, 23, 0.9);
+}
+
+html.dark .bg-white\/80 {
+  background-color: rgba(30, 26, 23, 0.8);
+}
+
+html.dark .bg-\[\#F2ECE2\],
+html.dark .bg-\[\#F4EFE6\],
+html.dark .bg-\[\#EFEAE1\] {
+  background-color: #27221E;
+}
+
+html.dark .hover\:bg-\[\#F2ECE2\]:hover,
+html.dark .hover\:bg-\[\#F4EFE6\]:hover {
+  background-color: #332D27;
+}
+
+html.dark .border-\[\#E7E0D6\],
+html.dark .border-\[\#EFEAE1\],
+html.dark .border-\[\#E2D9CC\] {
+  border-color: #2E2924;
+}
+
+html.dark .border-\[\#D4C8B8\],
+html.dark .border-\[\#CFC3B4\] {
+  border-color: #3D3730;
+}
+
+html.dark input,
+html.dark select,
+html.dark textarea {
+  background-color: #1E1A17;
+  color: #EDE8E1;
+  border-color: #2E2924;
+}
+
+html.dark ::-webkit-scrollbar-track {
+  background: #1A1715;
+}
+html.dark ::-webkit-scrollbar-thumb {
+  background: #3D3730;
+}
+html.dark ::-webkit-scrollbar-thumb:hover {
+  background: #524B43;
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
