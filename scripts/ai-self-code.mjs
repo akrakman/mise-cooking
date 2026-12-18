@@ -301,6 +301,38 @@ Rules:
 7. Only call \`run_build\` AFTER you have made your code edits. Confirm it succeeds with \`ok: true\`. If it fails, fix the error and re-run \`run_build\`.
 8. When finished and the build passes, respond with a concise plain-text summary (first line: short <=65-char commit subject describing the change, no markdown prefix).`;
 
+const TRIED_MODELS = new Set();
+
+async function pickBackupModel(currentModel) {
+  TRIED_MODELS.add(currentModel);
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(API_KEY)}`,
+      { signal: AbortSignal.timeout(15000) }
+    );
+    if (!res.ok) return null;
+    const data = await res.json();
+    const candidates = (data.models || [])
+      .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+      .map((m) => String(m.name || '').replace(/^models\//, ''))
+      .filter((name) => /^gemini-/i.test(name) && !/(embedding|image|tts|audio|live|vision|exp-image)/i.test(name))
+      .filter((name) => !TRIED_MODELS.has(name));
+
+    // Prefer modern flash/pro models (3.x first, then 2.5 flash/lite)
+    const preferred =
+      candidates.find((n) => /^gemini-3.*flash(?!.*lite)/i.test(n)) ||
+      candidates.find((n) => /^gemini-3.*pro/i.test(n)) ||
+      candidates.find((n) => /^gemini-2\.5-flash$/i.test(n)) ||
+      candidates.find((n) => /^gemini-3/i.test(n)) ||
+      candidates.find((n) => /flash/i.test(n)) ||
+      candidates[0];
+
+    return preferred || null;
+  } catch {
+    return null;
+  }
+}
+
 async function callGemini(contents, allowModelFallback = true, attempt = 1) {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     ACTIVE_MODEL
@@ -325,10 +357,10 @@ async function callGemini(contents, allowModelFallback = true, attempt = 1) {
       }),
     });
   } catch (err) {
-    if (attempt < 3) {
-      const waitMs = attempt * 3000;
+    if (attempt < 4) {
+      const waitMs = attempt * 4000;
       console.log(
-        `[ai-self-code] Request timed out / network error (${err.message}); retrying in ${waitMs / 1000}s (attempt ${attempt + 1}/3)...`
+        `[ai-self-code] [${elapsedTag()}] Request timed out / network error (${err.message}); retrying in ${waitMs / 1000}s (attempt ${attempt + 1}/4)...`
       );
       await new Promise((r) => setTimeout(r, waitMs));
       return callGemini(contents, allowModelFallback, attempt + 1);
@@ -339,27 +371,41 @@ async function callGemini(contents, allowModelFallback = true, attempt = 1) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const msg = data?.error?.message || '';
-    // Retry transient rate limits or 5xx server errors
-    if ((res.status === 429 || res.status >= 500) && attempt < 3) {
-      const waitMs = attempt * 4000;
-      console.log(
-        `[ai-self-code] Gemini API ${res.status}; retrying in ${waitMs / 1000}s (attempt ${attempt + 1}/3)...`
-      );
-      await new Promise((r) => setTimeout(r, waitMs));
-      return callGemini(contents, allowModelFallback, attempt + 1);
+    // Retry transient rate limits or 5xx high-demand spikes
+    if (res.status === 429 || res.status >= 500) {
+      if (attempt < 4) {
+        const waitMs = [5000, 10000, 20000][attempt - 1] || 15000;
+        console.log(
+          `[ai-self-code] [${elapsedTag()}] Gemini API ${res.status} (${ACTIVE_MODEL}); retrying in ${waitMs / 1000}s (attempt ${attempt + 1}/4)...`
+        );
+        await new Promise((r) => setTimeout(r, waitMs));
+        return callGemini(contents, allowModelFallback, attempt + 1);
+      }
+      if (allowModelFallback) {
+        const backup = await pickBackupModel(ACTIVE_MODEL);
+        if (backup) {
+          console.log(
+            `[ai-self-code] [${elapsedTag()}] ${ACTIVE_MODEL} still overloaded (${res.status}); falling back to ${backup}...`
+          );
+          ACTIVE_MODEL = backup;
+          USE_THINKING_CONFIG = true;
+          return callGemini(contents, false, 1);
+        }
+      }
     }
     // If thinkingConfig is rejected by a model variant, disable it and retry once
     if (res.status === 400 && USE_THINKING_CONFIG && /thinking/i.test(msg)) {
-      console.log('[ai-self-code] Disabling thinkingConfig for this model and retrying...');
+      console.log(`[ai-self-code] [${elapsedTag()}] Disabling thinkingConfig for ${ACTIVE_MODEL} and retrying...`);
       USE_THINKING_CONFIG = false;
       return callGemini(contents, allowModelFallback, attempt);
     }
     // If Google deprecates the configured model and recommends a replacement in the 404 message, switch automatically
     if (res.status === 404 && allowModelFallback) {
-      const suggested = msg.match(/use\s+models\/([a-zA-Z0-9._-]+)/i)?.[1];
+      const suggested = msg.match(/use\s+models\/([a-zA-Z0-9._-]+)/i)?.[1] || (await pickBackupModel(ACTIVE_MODEL));
       if (suggested && suggested !== ACTIVE_MODEL) {
-        console.log(`[ai-self-code] Model ${ACTIVE_MODEL} unavailable; switching to recommended model ${suggested}`);
+        console.log(`[ai-self-code] [${elapsedTag()}] Model ${ACTIVE_MODEL} unavailable; switching to ${suggested}`);
         ACTIVE_MODEL = suggested;
+        USE_THINKING_CONFIG = true;
         return callGemini(contents, false, 1);
       }
     }
