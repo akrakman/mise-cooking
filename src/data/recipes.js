@@ -8,6 +8,7 @@ export const AISLES = [
 ];
 
 export const DIETARY_OPTIONS = [
+  { id: 'solo-quick', label: 'Quick Solo (1-Serving)' },
   { id: 'sandwich', label: 'Sandwiches' },
   { id: 'non-macro', label: 'Non-Macro / Just for Fun' },
   { id: 'date-night', label: 'Date Night' },
@@ -22,8 +23,118 @@ export const DIETARY_OPTIONS = [
 
 export const BUILTIN_RECIPES = [
   // =========================================================================
-  // SIMPLE RECIPES (8) — 100% Real Recipes From Trusted Culinary Sites
+  // SIMPLE RECIPES — Fast & Single-Serving Friendly
   // =========================================================================
+  {
+    id: 'simple-crispy-chili-egg-toast',
+    title: 'Crispy Chili Crisp Fried Eggs over Avocado Toast',
+    difficulty: 'simple',
+    equipment: ['nonstick-skillet'],
+    cuisine: 'Modern Pantry',
+    source: {
+      name: 'Mise Quick Eats',
+      url: 'https://mise.app',
+      kind: 'web',
+    },
+    prepTime: 4,
+    cookTime: 6,
+    defaultServings: 1,
+    costPerServing: 3.2,
+    accent: '#D97706',
+    description:
+      'The ultimate late-night "indecisive dinner": two jammy fried eggs with lacy chili-crisp edges over mashed avocado on crusty toasted sourdough.',
+    dietary: ['solo-quick', 'vegetarian', 'dairy-free', 'nut-free', 'budget-friendly', 'high-protein', 'high-fiber'],
+    nutrition: { calories: 440, protein: 22, fiber: 9, carbs: 32, fat: 26 },
+    prepTip: 'Frying the eggs directly in a tablespoon of chili crisp gives them irresistible crispy red borders in under 3 minutes.',
+    ingredients: [
+      { name: 'eggs', qty: 2, unit: 'whole', aisle: 'Dairy & Eggs', cost: 0.8 },
+      { name: 'sourdough bread', qty: 1, unit: 'slice', aisle: 'Frozen & Bakery', cost: 0.5 },
+      { name: 'avocado', qty: 0.5, unit: 'whole', aisle: 'Produce', cost: 0.8 },
+      { name: 'chili crisp oil', qty: 1, unit: 'tbsp', aisle: 'Spices, Oils & Condiments', cost: 0.5 },
+      { name: 'lemon', qty: 0.25, unit: 'whole', aisle: 'Produce', cost: 0.3 },
+      { name: 'scallions', qty: 1, unit: 'whole', aisle: 'Produce', cost: 0.3 },
+    ],
+    steps: [
+      { text: 'Toast the slice of sourdough until deep golden and crisp.' },
+      { text: 'Mash the half avocado directly on the warm toast with a pinch of salt and a squeeze of fresh lemon juice.' },
+      { text: 'Heat chili crisp in your 10" or 12" nonstick skillet over medium-high heat until shimmering and bubbling.' },
+      { text: 'Crack eggs directly into the bubbling oil; fry for 2–3 minutes until the whites are lacy and crisp while the yolk stays runny.', timerMinutes: 3 },
+      { text: 'Slide the chili crisp eggs onto the avocado toast, drizzle pan oils over top, and garnish with sliced scallions.' },
+    ],
+  },
+  {
+    id: 'simple-10min-garlic-butter-tuna-pasta',
+    title: '10-Minute Garlic Butter & Lemon Canned Tuna Pasta',
+    difficulty: 'simple',
+    equipment: ['large-pot'],
+    cuisine: 'Italian Pantry',
+    source: {
+      name: 'Mise Quick Eats',
+      url: 'https://mise.app',
+      kind: 'web',
+    },
+    prepTime: 3,
+    cookTime: 9,
+    defaultServings: 1,
+    costPerServing: 3.5,
+    accent: '#2F6B4F',
+    description:
+      'Pure pantry salvation when you have zero energy: pasta tossed with olive oil-packed tuna, garlic, lemon zest, parmesan, and a handful of spinach that wilts in the residual heat.',
+    dietary: ['solo-quick', 'nut-free', 'budget-friendly', 'high-protein', 'high-fiber'],
+    nutrition: { calories: 510, protein: 38, fiber: 7, carbs: 54, fat: 16 },
+    prepTip: 'Tuna packed in extra virgin olive oil delivers maximum flavor with virtually zero effort.',
+    ingredients: [
+      { name: 'spaghetti or linguine', qty: 3, unit: 'oz', aisle: 'Grains, Beans & Canned', cost: 0.6 },
+      { name: 'canned tuna in olive oil', qty: 1, unit: 'can', aisle: 'Meat & Seafood', cost: 1.8 },
+      { name: 'baby spinach', qty: 1.5, unit: 'cup', aisle: 'Produce', cost: 0.6 },
+      { name: 'garlic', qty: 2, unit: 'clove', aisle: 'Produce', cost: 0.2 },
+      { name: 'parmesan cheese', qty: 2, unit: 'tbsp', aisle: 'Dairy & Eggs', cost: 0.5 },
+      { name: 'lemon', qty: 0.5, unit: 'whole', aisle: 'Produce', cost: 0.4 },
+      { name: 'crushed red pepper flakes', qty: 0.25, unit: 'tsp', aisle: 'Spices, Oils & Condiments', cost: 0.1 },
+    ],
+    steps: [
+      { text: 'Boil pasta in your pot of salted water until al dente according to package directions; reserve 2 tbsp pasta water before draining.', timerMinutes: 8 },
+      { text: 'Return warm pot to low heat. Add 1 tbsp oil from the tuna can with sliced garlic and red pepper flakes; sizzle for 30 seconds.' },
+      { text: 'Add tuna (flaked), drained hot pasta, baby spinach, and reserved pasta water. Toss for 1 minute until spinach wilts.' },
+      { text: 'Finish with fresh lemon juice, grated parmesan, and cracked black pepper.' },
+    ],
+  },
+  {
+    id: 'simple-5min-microwaved-chickpea-cheddar-pita',
+    title: 'Warm Cheesy Buffalo Chickpea Melt (Solo Dinner)',
+    difficulty: 'simple',
+    equipment: ['nonstick-skillet'],
+    cuisine: 'American Comfort',
+    source: {
+      name: 'Mise Quick Eats',
+      url: 'https://mise.app',
+      kind: 'web',
+    },
+    prepTime: 4,
+    cookTime: 6,
+    defaultServings: 1,
+    costPerServing: 2.9,
+    accent: '#C85A32',
+    description:
+      'Cozy, hearty, and satisfying when you want comfort food fast: coarsely smashed chickpeas tossed in tangy hot sauce, stuffed into a warm pita with sharp melted cheddar.',
+    dietary: ['solo-quick', 'vegetarian', 'sandwich', 'nut-free', 'budget-friendly', 'high-protein', 'high-fiber'],
+    nutrition: { calories: 470, protein: 25, fiber: 13, carbs: 56, fat: 16 },
+    prepTip: 'Coarsely mash the chickpeas with a fork so they hold together nicely with the melted cheese.',
+    ingredients: [
+      { name: 'canned chickpeas', qty: 0.75, unit: 'can', aisle: 'Grains, Beans & Canned', cost: 1.0 },
+      { name: 'pita bread', qty: 1, unit: 'whole', aisle: 'Frozen & Bakery', cost: 0.6 },
+      { name: 'sharp cheddar cheese', qty: 1.5, unit: 'oz', aisle: 'Dairy & Eggs', cost: 0.8 },
+      { name: 'buffalo hot sauce', qty: 1.5, unit: 'tbsp', aisle: 'Spices, Oils & Condiments', cost: 0.2 },
+      { name: 'greek yogurt', qty: 1.5, unit: 'tbsp', aisle: 'Dairy & Eggs', cost: 0.3 },
+      { name: 'scallions', qty: 1, unit: 'whole', aisle: 'Produce', cost: 0.2 },
+    ],
+    steps: [
+      { text: 'Rinse and drain chickpeas. In a small bowl, coarsely mash chickpeas with a fork along with buffalo hot sauce and Greek yogurt.' },
+      { text: 'Split pita open. Stuff with sliced cheddar cheese, smashed buffalo chickpeas, and sliced scallions.' },
+      { text: 'Toast in a dry nonstick skillet over medium heat for 2–3 minutes per side until the bread is golden and the cheese is thoroughly melted.', timerMinutes: 5 },
+      { text: 'Slice in half and eat immediately while hot and melty.' },
+    ],
+  },
   {
     id: 'simple-teriyaki-salmon-rice-bowl',
     title: 'Japanese Glazed Salmon, Cucumber & Avocado Rice Bowl',
