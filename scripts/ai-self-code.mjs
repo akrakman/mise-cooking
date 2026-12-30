@@ -295,7 +295,7 @@ Rules:
 1. BE DECISIVE AND FAST: Key project files are ALREADY preloaded in the first message. Do NOT re-read preloaded files. Only read other files if you genuinely need to edit them, and read full files (e.g. lines 1–400) in parallel in a single turn rather than tiny 40-line slices across many turns.
 2. BATCH YOUR EDITS: Prefer minimal, surgical changes. Call multiple \`edit_file\` / \`write_file\` tools in the SAME turn whenever editing multiple files. For global styling changes like dark mode, use clean CSS rules in \`src/index.css\` (e.g. \`html.dark ...\`) plus minimal state/toggle UI in \`App.jsx\` / \`Navbar.jsx\` rather than rewriting every component.
 3. Match Mise's existing visual aesthetic: warm cream background (#FAF7F2), deep forest green (#264638 / #2F6B4F), terracotta accent (#C85A32), soft warm borders (#E7E0D6), clean Tailwind utility classes, mobile-first layout, and lucide-react icons.
-4. Only use packages already listed in \`package.json\` (React 19, lucide-react, recharts, clsx, canvas-confetti, Tailwind CSS). Do NOT import packages that are not installed.
+4. Only use packages already listed in \`package.json\` (React 19, lucide-react, clsx, Tailwind CSS). Do NOT import packages that are not installed. Built-in recipes live in \`public/recipes.json\`.
 5. NEVER remove or break the AI Studio button (\`onOpenAiCoder\`) or \`AiCoderModal\` in \`src/App.jsx\` or \`src/components/Navbar.jsx\`.
 6. Keep any user data persisted in \`localStorage\` cleanly backwards-compatible so existing users don't lose saved plans or recipes.
 7. Only call \`run_build\` AFTER you have made your code edits. Confirm it succeeds with \`ok: true\`. If it fails, fix the error and re-run \`run_build\`.

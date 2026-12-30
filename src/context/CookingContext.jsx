@@ -1,5 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
-import { BUILTIN_RECIPES } from '../data/recipes';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_PANTRY_ITEMS } from '../data/staples';
 import { DEFAULT_OWNED_EQUIPMENT, getMissingEquipment } from '../data/equipment';
 import {
@@ -9,7 +8,6 @@ import {
   getSwapAlternatives,
 } from '../utils/plannerEngine';
 import { buildGroceryList, normalizeName } from '../utils/groceryEngine';
-import { DEFAULT_CALCULATOR_PROFILE } from '../utils/tdeeCalculator';
 
 const STORAGE_KEY = 'mise_cooking_state_v1';
 
@@ -30,21 +28,28 @@ const DEFAULT_PREFERENCES = {
   onlyOwnedEquipment: true,
 };
 
-function getVisibleRecipes(customRecipes = [], hiddenRecipeIds = []) {
+const EMPTY_PLAN = {
+  generatedAt: new Date().toISOString(),
+  slots: {
+    simple: { recipeId: null, servings: 4, locked: false, relaxedFilter: false },
+    medium: { recipeId: null, servings: 4, locked: false, relaxedFilter: false },
+    difficult: { recipeId: null, servings: 4, locked: false, relaxedFilter: false },
+  },
+};
+
+function getVisibleRecipes(builtinRecipes = [], customRecipes = [], hiddenRecipeIds = []) {
   const hiddenSet = new Set(hiddenRecipeIds);
-  return [...customRecipes, ...BUILTIN_RECIPES.filter((r) => !hiddenSet.has(r.id))];
+  return [...customRecipes, ...builtinRecipes.filter((r) => !hiddenSet.has(r.id))];
 }
 
-function createInitialState() {
-  const initialPlan = generateWeeklyPlan(BUILTIN_RECIPES, DEFAULT_GOALS, DEFAULT_PREFERENCES, null);
+function createBaseState() {
   return {
     goals: DEFAULT_GOALS,
     preferences: DEFAULT_PREFERENCES,
-    calculatorProfile: DEFAULT_CALCULATOR_PROFILE,
     customRecipes: [],
     hiddenRecipeIds: [],
     favorites: ['simple-defined-dish-lemon-chicken-white-beans', 'medium-defined-dish-chicken-tikka-masala'],
-    weeklyPlan: initialPlan,
+    weeklyPlan: EMPTY_PLAN,
     pantryItems: DEFAULT_PANTRY_ITEMS,
     tripPantryOverrides: {},
     cartChecked: {},
@@ -52,73 +57,116 @@ function createInitialState() {
   };
 }
 
-function loadState() {
+function loadRawState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createInitialState();
+    if (!raw) return createBaseState();
     const parsed = JSON.parse(raw);
-    const fallback = createInitialState();
-    const hiddenRecipeIds = Array.isArray(parsed.hiddenRecipeIds) ? parsed.hiddenRecipeIds : [];
-    const visibleRecipes = getVisibleRecipes(parsed.customRecipes || [], hiddenRecipeIds);
-    const validIds = new Set(visibleRecipes.map((r) => r.id));
-
-    const mergedPrefs = {
-      ...DEFAULT_PREFERENCES,
-      ...(parsed.preferences || {}),
-      equipment: Array.isArray(parsed.preferences?.equipment)
-        ? parsed.preferences.equipment
-        : DEFAULT_OWNED_EQUIPMENT,
-    };
-
-    const recipeLookup = new Map(visibleRecipes.map((r) => [r.id, r]));
-
-    let weeklyPlan = parsed.weeklyPlan?.slots ? parsed.weeklyPlan : fallback.weeklyPlan;
-    const repairedSlots = { ...weeklyPlan.slots };
-    let needsRepair = false;
-    for (const diff of ['simple', 'medium', 'difficult']) {
-      const slot = repairedSlots[diff];
-      const rec = slot ? recipeLookup.get(slot.recipeId) : null;
-      const missingGear =
-        rec && mergedPrefs.onlyOwnedEquipment
-          ? getMissingEquipment(rec, mergedPrefs.equipment).length > 0
-          : false;
-      if (!slot || !validIds.has(slot.recipeId) || (missingGear && !slot.locked)) {
-        const replacement =
-          visibleRecipes.find((r) => r.difficulty === diff) || visibleRecipes[0] || BUILTIN_RECIPES[0];
-        repairedSlots[diff] = {
-          ...(slot || fallback.weeklyPlan.slots[diff]),
-          recipeId: replacement.id,
-          locked: false,
-        };
-        needsRepair = true;
-      }
-    }
-    if (needsRepair) {
-      weeklyPlan = { ...weeklyPlan, slots: repairedSlots };
-    }
-
+    const base = createBaseState();
     return {
-      ...fallback,
+      ...base,
       ...parsed,
-      hiddenRecipeIds,
+      hiddenRecipeIds: Array.isArray(parsed.hiddenRecipeIds) ? parsed.hiddenRecipeIds : [],
+      customRecipes: Array.isArray(parsed.customRecipes) ? parsed.customRecipes : [],
       goals: { ...DEFAULT_GOALS, ...(parsed.goals || {}) },
-      preferences: mergedPrefs,
-      calculatorProfile: { ...DEFAULT_CALCULATOR_PROFILE, ...(parsed.calculatorProfile || {}) },
-      favorites: (parsed.favorites || fallback.favorites).filter((id) => validIds.has(id)),
-      weeklyPlan,
+      preferences: {
+        ...DEFAULT_PREFERENCES,
+        ...(parsed.preferences || {}),
+        equipment: Array.isArray(parsed.preferences?.equipment)
+          ? parsed.preferences.equipment
+          : DEFAULT_OWNED_EQUIPMENT,
+      },
+      weeklyPlan: parsed.weeklyPlan?.slots ? parsed.weeklyPlan : EMPTY_PLAN,
     };
   } catch {
-    return createInitialState();
+    return createBaseState();
   }
+}
+
+function repairStateWithRecipes(prev, builtinRecipes) {
+  const visibleRecipes = getVisibleRecipes(builtinRecipes, prev.customRecipes, prev.hiddenRecipeIds);
+  if (visibleRecipes.length === 0) return prev;
+
+  const validIds = new Set(visibleRecipes.map((r) => r.id));
+  const recipeLookup = new Map(visibleRecipes.map((r) => [r.id, r]));
+
+  const hasAnyValidSlot = ['simple', 'medium', 'difficult'].some(
+    (d) => prev.weeklyPlan?.slots?.[d]?.recipeId && validIds.has(prev.weeklyPlan.slots[d].recipeId)
+  );
+
+  if (!hasAnyValidSlot) {
+    return {
+      ...prev,
+      favorites: (prev.favorites || []).filter((id) => validIds.has(id)),
+      weeklyPlan: generateWeeklyPlan(visibleRecipes, prev.goals, prev.preferences, null),
+    };
+  }
+
+  const repairedSlots = { ...prev.weeklyPlan.slots };
+  let needsRepair = false;
+
+  for (const diff of ['simple', 'medium', 'difficult']) {
+    const slot = repairedSlots[diff];
+    const rec = slot ? recipeLookup.get(slot.recipeId) : null;
+    const missingGear =
+      rec && prev.preferences.onlyOwnedEquipment
+        ? getMissingEquipment(rec, prev.preferences.equipment).length > 0
+        : false;
+
+    if (!slot || !validIds.has(slot.recipeId) || (missingGear && !slot.locked)) {
+      const replacement =
+        visibleRecipes.find((r) => r.difficulty === diff) || visibleRecipes[0];
+      repairedSlots[diff] = {
+        ...(slot || EMPTY_PLAN.slots[diff]),
+        recipeId: replacement.id,
+        locked: false,
+      };
+      needsRepair = true;
+    }
+  }
+
+  return {
+    ...prev,
+    favorites: (prev.favorites || []).filter((id) => validIds.has(id)),
+    weeklyPlan: needsRepair ? { ...prev.weeklyPlan, slots: repairedSlots } : prev.weeklyPlan,
+  };
 }
 
 const CookingContext = createContext(null);
 
 export function CookingProvider({ children }) {
-  const [state, setState] = useState(loadState);
+  const [builtinRecipes, setBuiltinRecipes] = useState([]);
+  const [recipesLoading, setRecipesLoading] = useState(true);
+  const [state, setState] = useState(loadRawState);
   const [toast, setToast] = useState(null);
+  const hydratedRef = useRef(false);
 
+  // Load built-in recipes lazily from static public/recipes.json
   useEffect(() => {
+    let active = true;
+    fetch('/recipes.json')
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data) => {
+        if (!active) return;
+        const list = Array.isArray(data) ? data : [];
+        setBuiltinRecipes(list);
+        setState((prev) => repairStateWithRecipes(prev, list));
+        hydratedRef.current = true;
+        setRecipesLoading(false);
+      })
+      .catch(() => {
+        if (!active) return;
+        hydratedRef.current = true;
+        setRecipesLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Only persist after initial recipes hydration so we never clobber saved state
+  useEffect(() => {
+    if (!hydratedRef.current) return;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch {
@@ -129,12 +177,12 @@ export function CookingProvider({ children }) {
   const showToast = (message) => {
     setToast(message);
     window.clearTimeout(window.__miseToastTimer);
-    window.__miseToastTimer = window.setTimeout(() => setToast(null), 2800);
+    window.__miseToastTimer = window.setTimeout(() => setToast(null), 2600);
   };
 
   const allRecipes = useMemo(
-    () => getVisibleRecipes(state.customRecipes, state.hiddenRecipeIds),
-    [state.customRecipes, state.hiddenRecipeIds]
+    () => getVisibleRecipes(builtinRecipes, state.customRecipes, state.hiddenRecipeIds),
+    [builtinRecipes, state.customRecipes, state.hiddenRecipeIds]
   );
 
   const planNutrition = useMemo(
@@ -164,10 +212,9 @@ export function CookingProvider({ children }) {
     ]
   );
 
-  // Actions
   const generateNewWeek = () => {
     setState((prev) => {
-      const recipes = getVisibleRecipes(prev.customRecipes, prev.hiddenRecipeIds);
+      const recipes = getVisibleRecipes(builtinRecipes, prev.customRecipes, prev.hiddenRecipeIds);
       const nextPlan = generateWeeklyPlan(recipes, prev.goals, prev.preferences, prev.weeklyPlan);
       return {
         ...prev,
@@ -176,12 +223,12 @@ export function CookingProvider({ children }) {
         tripPantryOverrides: {},
       };
     });
-    showToast('Fresh weekly trio & grocery trip generated!');
+    showToast('Fresh weekly trio & grocery list generated!');
   };
 
   const swapSlot = (difficulty, specificRecipeId = null) => {
     setState((prev) => {
-      const recipes = getVisibleRecipes(prev.customRecipes, prev.hiddenRecipeIds);
+      const recipes = getVisibleRecipes(builtinRecipes, prev.customRecipes, prev.hiddenRecipeIds);
       const currentSlot = prev.weeklyPlan.slots[difficulty];
       let nextRecipeId = specificRecipeId;
 
@@ -226,7 +273,9 @@ export function CookingProvider({ children }) {
             ...prev.weeklyPlan.slots,
             [diff]: {
               recipeId: recipe.id,
-              servings: currentSlot?.servings || getDefaultServings(diff, prev.goals.days, prev.goals.householdSize),
+              servings:
+                currentSlot?.servings ||
+                getDefaultServings(diff, prev.goals.days, prev.goals.householdSize),
               locked: true,
               relaxedFilter: false,
             },
@@ -295,11 +344,7 @@ export function CookingProvider({ children }) {
         };
       }
 
-      return {
-        ...prev,
-        goals: nextGoals,
-        weeklyPlan: nextPlan,
-      };
+      return { ...prev, goals: nextGoals, weeklyPlan: nextPlan };
     });
   };
 
@@ -316,10 +361,7 @@ export function CookingProvider({ children }) {
       const dietary = has
         ? prev.preferences.dietary.filter((t) => t !== tag)
         : [...prev.preferences.dietary, tag];
-      return {
-        ...prev,
-        preferences: { ...prev.preferences, dietary },
-      };
+      return { ...prev, preferences: { ...prev.preferences, dietary } };
     });
   };
 
@@ -328,10 +370,7 @@ export function CookingProvider({ children }) {
       const current = prev.preferences.equipment || DEFAULT_OWNED_EQUIPMENT;
       const has = current.includes(equipId);
       const equipment = has ? current.filter((id) => id !== equipId) : [...current, equipId];
-      return {
-        ...prev,
-        preferences: { ...prev.preferences, equipment },
-      };
+      return { ...prev, preferences: { ...prev.preferences, equipment } };
     });
   };
 
@@ -357,7 +396,7 @@ export function CookingProvider({ children }) {
       ...prev,
       customRecipes: [newRecipe, ...prev.customRecipes],
     }));
-    showToast(`Saved "${newRecipe.title}" to your catalogue`);
+    showToast(`Saved "${newRecipe.title}" to your recipes`);
     return newRecipe;
   };
 
@@ -371,10 +410,9 @@ export function CookingProvider({ children }) {
         ? prev.hiddenRecipeIds || []
         : Array.from(new Set([...(prev.hiddenRecipeIds || []), recipe.id]));
 
-      const remainingRecipes = getVisibleRecipes(nextCustom, nextHidden);
+      const remainingRecipes = getVisibleRecipes(builtinRecipes, nextCustom, nextHidden);
       const nextSlots = { ...prev.weeklyPlan.slots };
 
-      // If the removed recipe was in a weekly plan slot, auto-swap to another eligible recipe
       for (const diff of ['simple', 'medium', 'difficult']) {
         if (nextSlots[diff]?.recipeId === recipe.id) {
           const alts = getSwapAlternatives(
@@ -398,38 +436,26 @@ export function CookingProvider({ children }) {
         customRecipes: nextCustom,
         hiddenRecipeIds: nextHidden,
         favorites: prev.favorites.filter((id) => id !== recipe.id),
-        weeklyPlan: {
-          ...prev.weeklyPlan,
-          slots: nextSlots,
-        },
+        weeklyPlan: { ...prev.weeklyPlan, slots: nextSlots },
       };
     });
-    showToast(`Removed "${recipe.title}" from catalogue`);
+    showToast(`Removed "${recipe.title}"`);
   };
 
   const restoreHiddenRecipes = () => {
-    setState((prev) => ({
-      ...prev,
-      hiddenRecipeIds: [],
-    }));
-    showToast('Restored all removed built-in recipes');
+    setState((prev) => ({ ...prev, hiddenRecipeIds: [] }));
+    showToast('Restored removed recipes');
   };
 
   const deleteCustomRecipe = (recipeId) => {
     const target = state.customRecipes.find((r) => r.id === recipeId);
-    if (target) {
-      removeRecipeFromCatalogue(target);
-    }
+    if (target) removeRecipeFromCatalogue(target);
   };
 
-  // Grocery & Pantry actions
   const toggleCartItem = (key) => {
     setState((prev) => ({
       ...prev,
-      cartChecked: {
-        ...prev.cartChecked,
-        [key]: !prev.cartChecked[key],
-      },
+      cartChecked: { ...prev.cartChecked, [key]: !prev.cartChecked[key] },
     }));
   };
 
@@ -490,56 +516,13 @@ export function CookingProvider({ children }) {
     }));
   };
 
-  const updateCalculatorProfile = (patch) => {
-    setState((prev) => ({
-      ...prev,
-      calculatorProfile: {
-        ...DEFAULT_CALCULATOR_PROFILE,
-        ...(prev.calculatorProfile || {}),
-        ...patch,
-      },
-    }));
-  };
-
-  const applyCalculatedTargets = (targets, regenerateWeek = false) => {
-    setState((prev) => {
-      const nextGoals = {
-        ...prev.goals,
-        protein: targets.protein,
-        fiber: targets.fiber,
-        calories: targets.calories,
-        carbs: targets.carbs,
-        fat: targets.fat,
-      };
-      if (!regenerateWeek) {
-        return { ...prev, goals: nextGoals };
-      }
-      const recipes = getVisibleRecipes(prev.customRecipes, prev.hiddenRecipeIds);
-      const nextPlan = generateWeeklyPlan(recipes, nextGoals, prev.preferences, prev.weeklyPlan);
-      return {
-        ...prev,
-        goals: nextGoals,
-        weeklyPlan: nextPlan,
-        cartChecked: {},
-        tripPantryOverrides: {},
-      };
-    });
-    showToast(
-      regenerateWeek
-        ? `Targets applied (${targets.protein}g P, ${targets.fiber}g F) & week rebuilt!`
-        : `Daily targets updated (${targets.protein}g P, ${targets.fiber}g F, ${targets.calories} kcal)`
-    );
-  };
-
   const exportStateJson = () => JSON.stringify(state, null, 2);
 
   const importStateJson = (jsonStr) => {
     try {
       const parsed = JSON.parse(jsonStr);
-      if (!parsed || typeof parsed !== 'object' || !parsed.goals) {
-        return false;
-      }
-      setState({ ...createInitialState(), ...parsed });
+      if (!parsed || typeof parsed !== 'object' || !parsed.goals) return false;
+      setState(repairStateWithRecipes({ ...createBaseState(), ...parsed }, builtinRecipes));
       showToast('Imported Mise backup!');
       return true;
     } catch {
@@ -549,13 +532,14 @@ export function CookingProvider({ children }) {
 
   const resetAll = () => {
     localStorage.removeItem(STORAGE_KEY);
-    setState(createInitialState());
+    setState(repairStateWithRecipes(createBaseState(), builtinRecipes));
     showToast('Reset Mise to fresh defaults');
   };
 
   const value = {
     state,
     allRecipes,
+    recipesLoading,
     planNutrition,
     groceryData,
     toast,
@@ -569,8 +553,6 @@ export function CookingProvider({ children }) {
     updatePreferences,
     toggleDietaryPref,
     toggleEquipment,
-    updateCalculatorProfile,
-    applyCalculatedTargets,
     toggleFavorite,
     addCustomRecipe,
     deleteCustomRecipe,

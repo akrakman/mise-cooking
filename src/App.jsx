@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CheckCircle2 } from 'lucide-react';
 import { CookingProvider, useCooking } from './context/CookingContext';
 import Navbar from './components/Navbar';
@@ -6,22 +6,25 @@ import MobileBottomNav from './components/MobileBottomNav';
 import WeeklyPlanView from './components/WeeklyPlanView';
 import GroceryTripView from './components/GroceryTripView';
 import CatalogueView from './components/CatalogueView';
-import CalculatorView from './components/CalculatorView';
-import GoalsPantryView from './components/GoalsPantryView';
 import RecipeDetailModal from './components/RecipeDetailModal';
 import AddRecipeModal from './components/AddRecipeModal';
+import SettingsModal from './components/SettingsModal';
 import AiCoderModal from './components/AiCoderModal';
 
 function MiseShell() {
   const { toast } = useCooking();
   const [activeTab, setActiveTab] = useState('plan');
   const [selectedRecipeState, setSelectedRecipeState] = useState(null);
-  const [addModalTab, setAddModalTab] = useState(null); // null | 'search' | 'import'
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const [showAiCoder, setShowAiCoder] = useState(false);
   const [isDark, setIsDark] = useState(() => {
     if (typeof window !== 'undefined') {
-      return localStorage.getItem('mise-theme') === 'dark' || 
-        (!localStorage.getItem('mise-theme') && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      return (
+        localStorage.getItem('mise-theme') === 'dark' ||
+        (!localStorage.getItem('mise-theme') &&
+          window.matchMedia('(prefers-color-scheme: dark)').matches)
+      );
     }
     return false;
   });
@@ -45,35 +48,26 @@ function MiseShell() {
       <Navbar
         activeTab={activeTab}
         setActiveTab={setActiveTab}
-        onOpenAdd={(tab = 'search') => setAddModalTab(tab)}
+        onOpenAdd={() => setShowAddModal(true)}
+        onOpenSettings={() => setShowSettings(true)}
         onOpenAiCoder={() => setShowAiCoder(true)}
         isDark={isDark}
         toggleDark={() => setIsDark(!isDark)}
       />
 
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 pt-6 pb-28 md:pb-14">
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 pt-5 pb-24 md:pb-12">
         {activeTab === 'plan' && (
           <WeeklyPlanView
             onSelectRecipe={openRecipe}
             onGoToGrocery={() => setActiveTab('grocery')}
-            onGoToCalculator={() => setActiveTab('calculator')}
-            onGoToGoals={() => setActiveTab('goals')}
+            onOpenSettings={() => setShowSettings(true)}
           />
         )}
         {activeTab === 'grocery' && <GroceryTripView />}
         {activeTab === 'catalogue' && (
           <CatalogueView
             onSelectRecipe={openRecipe}
-            onOpenAdd={(tab = 'search') => setAddModalTab(tab)}
-          />
-        )}
-        {activeTab === 'calculator' && (
-          <CalculatorView onGoToPlan={() => setActiveTab('plan')} />
-        )}
-        {activeTab === 'goals' && (
-          <GoalsPantryView
-            onGoToPlan={() => setActiveTab('plan')}
-            onGoToCalculator={() => setActiveTab('calculator')}
+            onOpenAdd={() => setShowAddModal(true)}
           />
         )}
       </main>
@@ -89,16 +83,9 @@ function MiseShell() {
         />
       )}
 
-      {addModalTab && (
-        <AddRecipeModal
-          initialTab={addModalTab}
-          onClose={() => setAddModalTab(null)}
-        />
-      )}
-
-      {showAiCoder && (
-        <AiCoderModal onClose={() => setShowAiCoder(false)} />
-      )}
+      {showAddModal && <AddRecipeModal onClose={() => setShowAddModal(false)} />}
+      {showSettings && <SettingsModal onClose={() => setShowSettings(false)} />}
+      {showAiCoder && <AiCoderModal onClose={() => setShowAiCoder(false)} />}
 
       {/* Toast Notification */}
       {toast && (

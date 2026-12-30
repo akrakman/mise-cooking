@@ -1,9 +1,10 @@
 // Service Worker for Mise Cooking PWA
-const CACHE_NAME = 'mise-cooking-v2';
+const CACHE_NAME = 'mise-cooking-v3';
 const ASSETS_TO_CACHE = [
   '/',
   '/index.html',
-  '/manifest.json'
+  '/manifest.json',
+  '/recipes.json'
 ];
 
 self.addEventListener('install', (event) => {
@@ -36,16 +37,17 @@ self.addEventListener('fetch', (event) => {
   // Never intercept API calls
   if (url.pathname.startsWith('/api/')) return;
 
-  // Network-first for HTML navigations so redeploys update immediately
-  if (event.request.mode === 'navigate') {
+  // Network-first for HTML navigations and recipes.json so updates appear immediately
+  if (event.request.mode === 'navigate' || url.pathname === '/recipes.json') {
+    const cacheKey = event.request.mode === 'navigate' ? '/index.html' : '/recipes.json';
     event.respondWith(
       fetch(event.request)
         .then((response) => {
           const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', copy));
+          caches.open(CACHE_NAME).then((cache) => cache.put(cacheKey, copy));
           return response;
         })
-        .catch(() => caches.match('/index.html'))
+        .catch(() => caches.match(cacheKey))
     );
     return;
   }

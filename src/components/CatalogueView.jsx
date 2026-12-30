@@ -110,22 +110,13 @@ export default function CatalogueView({ onSelectRecipe, onOpenAdd }) {
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-            <button
-              onClick={() => onOpenAdd('search')}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#264638] hover:bg-[#1E382D] text-white text-sm font-semibold shadow-xs transition-colors cursor-pointer"
-            >
-              <Globe className="w-4 h-4" />
-              <span>Search Online</span>
-            </button>
-            <button
-              onClick={() => onOpenAdd('import')}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#C85A32] hover:bg-[#B24D28] text-white text-sm font-semibold shadow-xs transition-colors cursor-pointer"
-            >
-              <FileText className="w-4 h-4" />
-              <span>Import Recipe</span>
-            </button>
-          </div>
+          <button
+            onClick={() => onOpenAdd()}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#264638] hover:bg-[#1E382D] text-white text-sm font-semibold shadow-xs transition-colors self-start sm:self-auto cursor-pointer"
+          >
+            <FileText className="w-4 h-4" />
+            <span>Add / Import Recipe</span>
+          </button>
         </div>
 
         {/* Search + Sort + Difficulty */}

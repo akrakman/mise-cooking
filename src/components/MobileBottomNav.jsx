@@ -1,13 +1,11 @@
 import React from 'react';
-import { BookOpen, Calculator, ShoppingBasket, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { BookOpen, ShoppingBasket, Sparkles } from 'lucide-react';
 import { useCooking } from '../context/CookingContext';
 
 const ITEMS = [
   { id: 'plan', label: 'Plan', icon: Sparkles },
   { id: 'grocery', label: 'Grocery', icon: ShoppingBasket },
   { id: 'catalogue', label: 'Recipes', icon: BookOpen },
-  { id: 'calculator', label: 'TDEE', icon: Calculator },
-  { id: 'goals', label: 'Goals', icon: SlidersHorizontal },
 ];
 
 export default function MobileBottomNav({ activeTab, setActiveTab }) {
@@ -16,7 +14,7 @@ export default function MobileBottomNav({ activeTab, setActiveTab }) {
 
   return (
     <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#E7E0D6] pb-safe">
-      <div className="grid grid-cols-5 px-1 pt-2 pb-1">
+      <div className="grid grid-cols-3 px-2 pt-2 pb-1">
         {ITEMS.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
